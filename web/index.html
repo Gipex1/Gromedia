@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Gromedia — видео</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topbar">
+    <div class="logo">🎬 Gromedia</div>
+    <div class="auth">
+        <span id="userLabel" class="muted">Гость</span>
+        <button id="loginBtn" class="btn">Войти</button>
+        <button id="logoutBtn" class="btn ghost" hidden>Выйти</button>
+    </div>
+</header>
+
+<main class="container">
+    <section class="hero">
+        <h1>Видео-хостинг Gromedia</h1>
+        <p class="muted">Загружайте свои ролики чанками и смотрите их прямо в браузере.</p>
+    </section>
+
+    <section class="upload-card" id="uploadCard" hidden>
+        <h2>Загрузить видео</h2>
+        <form id="uploadForm">
+            <input type="file" id="file" accept="video/*" required>
+            <input type="text" id="title" placeholder="Название (необязательно)">
+            <button type="submit" class="btn">Загрузить</button>
+        </form>
+        <progress id="progress" value="0" max="100" hidden></progress>
+        <div id="uploadStatus" class="muted"></div>
+    </section>
+
+    <section>
+        <div class="section-head">
+            <h2>Каталог</h2>
+            <button id="refreshBtn" class="btn ghost">Обновить</button>
+        </div>
+        <div id="videoGrid" class="grid"></div>
+        <div id="empty" class="empty" hidden>Пока нет видео. Загрузите первое!</div>
+    </section>
+</main>
+
+<!-- Модалка логина/регистрации -->
+<div id="authModal" class="modal" hidden>
+    <div class="modal-card">
+        <h3 id="authTitle">Вход</h3>
+        <form id="authForm">
+            <input type="text" id="authUsername" placeholder="Логин" required>
+            <input type="email" id="authEmail" placeholder="Email (для регистрации)" hidden>
+            <input type="password" id="authPassword" placeholder="Пароль" required>
+            <button type="submit" class="btn" id="authSubmit">Войти</button>
+        </form>
+        <p class="muted small">
+            Нет аккаунта?
+            <a href="#" id="toggleAuth">Зарегистрироваться</a>
+        </p>
+        <button class="btn ghost" id="closeModal">Закрыть</button>
+    </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>

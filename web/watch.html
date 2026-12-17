@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="ru">
+    <head>
+        <meta charset="utf-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+        <title>Просмотр — Gromedia</title>
+        <link rel="stylesheet" href="style.css" />
+    </head>
+    <body>
+        <header class="topbar">
+            <a class="logo" href="index.html">🎬 Gromedia</a>
+        </header>
+
+        <main class="container">
+            <a href="index.html" class="back">← В каталог</a>
+            <h1 id="title">Загрузка...</h1>
+            <div class="meta muted" id="meta"></div>
+
+            <video id="player" controls preload="metadata" playsinline></video>
+
+            <div class="actions">
+                <button id="deleteBtn" class="btn danger" hidden>
+                    Удалить видео
+                </button>
+            </div>
+        </main>
+
+        <script src="app.js"></script>
+    </body>
+</html>

@@ -62,7 +62,7 @@ public class AuthController {
     }
 
     @PostMapping("/login")
-    public ResponseEntity<?> login(@Valid @RequestBody RegisterRequest req){
+    public ResponseEntity<?> login(@Valid @RequestBody LoginRequest req){
         User user = userRepository.findByUsername(req.username()).orElse(null);
         if (user == null || !encoder.matches(req.password(), user.getPasswordHash())){
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED)

@@ -1,19 +1,15 @@
-# Замени на свой домен для теста
-test.pizzabolchat.ru, www.test.pizzabolchat.ru {
+pizzabolchat.ru, www.pizzabolchat.ru {
     encode zstd gzip
 
-    # API → Spring Boot (контейнер app)
     handle /api/* {
         reverse_proxy app:8080
     }
 
-    # Если фронт лежит в /srv (index.html, watch.html, js) — раздаём статикой
     handle {
         root * /srv
         file_server
     }
 
-    # Логи (опционально)
     log {
         output file /data/caddy/access.log
     }

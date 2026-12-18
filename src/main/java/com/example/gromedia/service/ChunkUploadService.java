@@ -68,7 +68,7 @@ public class ChunkUploadService {
 
     public void saveChunk(String uploadId, int index, MultipartFile file) throws IOException{
         UploadTask task = tasks.findById(uploadId).orElseThrow(() -> new IllegalArgumentException("upload not found"));
-        if (!"iploading".equals(task.getStatus())){
+        if (!"uploading".equals(task.getStatus())){
             throw new IllegalStateException("upload closed");
         }
 

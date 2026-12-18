@@ -41,9 +41,11 @@ public class VideoController {
     }
 
     @GetMapping("/{id}/stream")
-    public ResponseEntity<ResourceRegion> stream(@PathVariable Long id,
-                                                 @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader)
+    public ResponseEntity<?> stream(
+            @PathVariable Long id,
+            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader)
             throws IOException {
+
         Video v = videoService.get(id);
         Path path = videoService.resolveFile(v);
         if (!Files.exists(path)) {
@@ -52,28 +54,31 @@ public class VideoController {
 
         Resource resource = new FileSystemResource(path);
         long size = Files.size(path);
-        MediaType mediaType = MediaType.parseMediaType(v.getMimeType());
+        String mime = (v.getMimeType() != null && !v.getMimeType().isBlank())
+                ? v.getMimeType() : "video/mp4";
+        MediaType mediaType = MediaType.parseMediaType(mime);
 
-        if (rangeHeader == null || rangeHeader.isBlank()){
+        // Без Range — отдаём файл целиком (200 OK)
+        if (rangeHeader == null || rangeHeader.isBlank()) {
             return ResponseEntity.ok()
                     .contentType(mediaType)
                     .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                    .body(new ResourceRegion(resource, 0 , size));
+                    .contentLength(size)
+                    .body(resource);
         }
 
-        try{
+        // С Range — отдаём кусок через ResourceRegion (206), заголовки пусть ставит Spring
+        try {
             HttpRange range = HttpRange.parseRanges(rangeHeader).get(0);
             long start = range.getRangeStart(size);
             long end = range.getRangeEnd(size);
-            long length = end - start - 1;
+            long length = end - start + 1;
 
             return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
                     .contentType(mediaType)
                     .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                    .header(HttpHeaders.CONTENT_RANGE, "bytes " + start + "-" + end + "/" + size)
-                    .contentLength(length)
                     .body(new ResourceRegion(resource, start, length));
-        }catch (Exception e){
+        } catch (Exception e) {
             return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).build();
         }
     }

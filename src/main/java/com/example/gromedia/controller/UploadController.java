@@ -29,7 +29,7 @@ public class UploadController {
         return chunkUploadService.init(req, auth != null ? auth.getName() : null);
     }
 
-    @PutMapping("/{uploadId}/chunk/{index}")
+    @PostMapping("/{uploadId}/chunk/{index}")
     public ResponseEntity<?> chunk(@PathVariable String uploadId,
                                    @PathVariable int index,
                                    @RequestPart("file") MultipartFile file) throws IOException{

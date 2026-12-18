@@ -236,7 +236,7 @@ async function handleUpload(e) {
                     const r = await fetch(
                         `${API}/upload/${uploadId}/chunk/${i}`,
                         {
-                            method: "PUT",
+                            method: "POST",
                             headers: authHeaders(),
                             body: fd,
                         },

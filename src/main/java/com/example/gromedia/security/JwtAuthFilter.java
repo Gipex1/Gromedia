@@ -44,6 +44,10 @@ public class JwtAuthFilter extends OncePerRequestFilter{
                 }
             }
         }
+        System.out.println("[JWT] uri=" + request.getRequestURI()
+                + ", method=" + request.getMethod()
+                + ", header=" + (header != null ? "present" : "null")
+                + ", auth=" + SecurityContextHolder.getContext().getAuthentication());
         filterChain.doFilter(request, response);
     }
 }

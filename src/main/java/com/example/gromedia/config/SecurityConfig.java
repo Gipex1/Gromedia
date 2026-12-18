@@ -48,4 +48,16 @@ public class SecurityConfig {
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
                 .build();
     }
+
+    @Bean
+    public org.springframework.security.core.userdetails.UserDetailsService userDetailsService(
+            com.example.gromedia.repository.UserRepository repo) {
+        return username -> repo.findByUsername(username)
+                .map(u -> org.springframework.security.core.userdetails.User
+                        .withUsername(u.getUsername())
+                        .password(u.getPasswordHash())
+                        .roles(u.getRole().replace("ROLE_", ""))
+                        .build())
+                .orElseThrow(() -> new org.springframework.security.core.userdetails.UsernameNotFoundException(username));
+    }
 }

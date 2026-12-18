@@ -15,6 +15,9 @@ import org.springframework.security.core.Authentication;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.web.bind.annotation.*;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -41,45 +44,81 @@ public class VideoController {
     }
 
     @GetMapping("/{id}/stream")
-    public ResponseEntity<?> stream(
+    public void stream(
             @PathVariable Long id,
-            @RequestHeader(value = HttpHeaders.RANGE, required = false) String rangeHeader)
-            throws IOException {
+            @RequestHeader(value = "Range", required = false) String rangeHeader,
+            HttpServletResponse response) throws IOException {
 
         Video v = videoService.get(id);
         Path path = videoService.resolveFile(v);
         if (!Files.exists(path)) {
-            return ResponseEntity.notFound().build();
+            response.sendError(HttpServletResponse.SC_NOT_FOUND);
+            return;
         }
 
-        Resource resource = new FileSystemResource(path);
-        long size = Files.size(path);
+        long fileSize = Files.size(path);
         String mime = (v.getMimeType() != null && !v.getMimeType().isBlank())
                 ? v.getMimeType() : "video/mp4";
-        MediaType mediaType = MediaType.parseMediaType(mime);
 
-        // Без Range — отдаём файл целиком (200 OK)
-        if (rangeHeader == null || rangeHeader.isBlank()) {
-            return ResponseEntity.ok()
-                    .contentType(mediaType)
-                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                    .contentLength(size)
-                    .body(resource);
+        response.setContentType(mime);
+        response.setHeader("Accept-Ranges", "bytes");
+
+        long start = 0;
+        long end = fileSize - 1;
+        boolean partial = false;
+
+        if (rangeHeader != null && rangeHeader.startsWith("bytes=")) {
+            String spec = rangeHeader.substring(6).split(",")[0].trim();
+            String[] parts = spec.split("-", -1);
+            try {
+                if (parts[0].isEmpty()) {
+                    long suffix = Long.parseLong(parts[1]);
+                    start = Math.max(0, fileSize - suffix);
+                    end = fileSize - 1;
+                } else {
+                    start = Long.parseLong(parts[0]);
+                    if (parts.length > 1 && !parts[1].isEmpty()) {
+                        end = Long.parseLong(parts[1]);
+                    }
+                }
+            } catch (NumberFormatException e) {
+                response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+                response.setHeader("Content-Range", "bytes */" + fileSize);
+                return;
+            }
+
+            if (start < 0 || start >= fileSize || end < start) {
+                response.setStatus(HttpServletResponse.SC_REQUESTED_RANGE_NOT_SATISFIABLE);
+                response.setHeader("Content-Range", "bytes */" + fileSize);
+                return;
+            }
+            if (end >= fileSize) end = fileSize - 1;
+            partial = true;
         }
 
-        // С Range — отдаём кусок через ResourceRegion (206), заголовки пусть ставит Spring
-        try {
-            HttpRange range = HttpRange.parseRanges(rangeHeader).get(0);
-            long start = range.getRangeStart(size);
-            long end = range.getRangeEnd(size);
-            long length = end - start + 1;
+        long length = end - start + 1;
+        response.setHeader("Content-Length", String.valueOf(length));
 
-            return ResponseEntity.status(HttpStatus.PARTIAL_CONTENT)
-                    .contentType(mediaType)
-                    .header(HttpHeaders.ACCEPT_RANGES, "bytes")
-                    .body(new ResourceRegion(resource, start, length));
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.REQUESTED_RANGE_NOT_SATISFIABLE).build();
+        if (partial) {
+            response.setStatus(HttpServletResponse.SC_PARTIAL_CONTENT);
+            response.setHeader("Content-Range", "bytes " + start + "-" + end + "/" + fileSize);
+        } else {
+            response.setStatus(HttpServletResponse.SC_OK);
+        }
+
+        try (RandomAccessFile raf = new RandomAccessFile(path.toFile(), "r")) {
+            raf.seek(start);
+            byte[] buffer = new byte[64 * 1024];
+            long remaining = length;
+            OutputStream out = response.getOutputStream();
+            while (remaining > 0) {
+                int toRead = (int) Math.min(buffer.length, remaining);
+                int read = raf.read(buffer, 0, toRead);
+                if (read == -1) break;
+                out.write(buffer, 0, read);
+                remaining -= read;
+            }
+            out.flush();
         }
     }
 

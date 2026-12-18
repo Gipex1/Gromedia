@@ -22,7 +22,7 @@ public class VideoService {
 
     public VideoService(VideoRepository videoRepository,
                         UserRepository userRepository,
-                        @Value("${app.store.uploads-dir}") String uploadDir) throws IOException {
+                        @Value("${app.storage.uploads-dir}") String uploadDir) throws IOException {
         this.videoRepository = videoRepository;
         this.userRepository = userRepository;
         this.uploadsDir = Paths.get(uploadDir).toAbsolutePath().normalize();

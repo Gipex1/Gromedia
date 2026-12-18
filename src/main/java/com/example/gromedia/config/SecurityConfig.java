@@ -41,7 +41,7 @@ public class SecurityConfig {
                         .requestMatchers("/", "/index.html", "/watch.html",
                                 "/style.css", "/app.js", "/favicon.ico").permitAll()
                         // загрузка и удаление — только USER / ADMIN
-                        .requestMatchers("/api/upload/**").hasAnyRole("USER", "ADMIN")
+                        .requestMatchers("/api/upload/**").permitAll()
                         .requestMatchers(HttpMethod.DELETE, "/api/videos/**").hasAnyRole("USER", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)

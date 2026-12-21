@@ -37,15 +37,20 @@ server:
 
 app:
   storage:
+    type: s3          # s3 | local
     uploads-dir: ${APP_STORAGE_UPLOADS_DIR:./uploads}
     temp-dir: ${APP_STORAGE_TEMP_DIR:./temp}
-    max-file-size-bytes: 209715200   # 200 МБ на итоговое видео
-  jwt:
-    secret: ${JWT_SECRET:dev-secret-please-change-in-prod-32bytes}
-    expiration-ms: 3600000            # 1 час
+  s3:
+    endpoint: ${S3_ENDPOINT:https://s3.spb.sprinthost.ru}
+    region: ${S3_REGION:spb}
+    bucket: ${S3_BUCKET:s3-1029274}
+    access-key: ${S3_ACCESS_KEY:}
+    secret-key: ${S3_SECRET_KEY:}
+    path-style: ${S3_PATH_STYLE:true}
 
 logging:
   level:
     root: INFO
     org.springframework.security: INFO
-    org.hibernate.SQL: DEBUG
+    org.hibernate.SQL: INFO
+

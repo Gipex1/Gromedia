@@ -1,457 +1,52 @@
 const API = "/api";
-
-/* ===================== Логирование ===================== */
-function log(step, ...args) {
-    const ts = new Date().toISOString().substring(11, 23);
-    console.log(
-        `%c[${ts}] [${step}]`,
-        "color:#4a9eff;font-weight:bold",
-        ...args,
-    );
-}
-function logOk(step, ...args) {
-    const ts = new Date().toISOString().substring(11, 23);
-    console.log(
-        `%c[${ts}] [${step}] ✅`,
-        "color:#2ecc71;font-weight:bold",
-        ...args,
-    );
-}
-function logErr(step, ...args) {
-    const ts = new Date().toISOString().substring(11, 23);
-    console.error(`[${ts}] [${step}] ❌`, ...args);
-}
-
-/* ===================== Утилиты ===================== */
-function getToken() {
-    return localStorage.getItem("token");
-}
-function setToken(t) {
-    t ? localStorage.setItem("token", t) : localStorage.removeItem("token");
-}
-
-function authHeaders(extra = {}) {
-    const t = getToken();
-    return { ...extra, ...(t ? { Authorization: "Bearer " + t } : {}) };
-}
-
-function fmtSize(bytes) {
-    if (!bytes) return "0 Б";
-    const units = ["Б", "КБ", "МБ", "ГБ"];
-    let i = 0,
-        n = bytes;
-    while (n >= 1024 && i < units.length - 1) {
-        n /= 1024;
-        i++;
-    }
-    return n.toFixed(1) + " " + units[i];
-}
-
-function fmtDate(iso) {
-    if (!iso) return "";
-    return new Date(iso).toLocaleDateString("ru-RU", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-    });
-}
-
-async function apiFetch(step, url, options = {}) {
-    log(step, "→", options.method || "GET", url);
-    const start = performance.now();
-    try {
-        const r = await fetch(url, options);
-        const ms = Math.round(performance.now() - start);
-        log(step, "←", r.status, `${ms}ms`, url);
-        if (!r.ok) {
-            let body = "";
-            try {
-                body = await r.text();
-            } catch (_) {}
-            logErr(step, `HTTP ${r.status}`, body.substring(0, 300));
-        }
-        return r;
-    } catch (e) {
-        logErr(step, "network error", e.message);
-        throw e;
-    }
-}
-
-/* ===================== Главная страница ===================== */
-if (
-    location.pathname.endsWith("/") ||
-    location.pathname.endsWith("/index.html")
-) {
-    initIndexPage();
-}
-
-function initIndexPage() {
-    log("init", "Главная страница загружена");
-
-    const grid = document.getElementById("videoGrid");
-    const empty = document.getElementById("empty");
-    const uploadCard = document.getElementById("uploadCard");
-    const loginBtn = document.getElementById("loginBtn");
-    const logoutBtn = document.getElementById("logoutBtn");
-    const userLabel = document.getElementById("userLabel");
-
-    function updateAuthUI() {
-        const token = getToken();
-        loginBtn.hidden = !!token;
-        logoutBtn.hidden = !token;
-        userLabel.textContent = token ? "Вы вошли" : "Гость";
-        uploadCard.hidden = !token;
-        log(
-            "auth",
-            token ? "Токен найден в localStorage" : "Токена нет (гость)",
-        );
-    }
-
-    loginBtn?.addEventListener("click", () => openAuthModal());
-    logoutBtn?.addEventListener("click", () => {
-        log("auth", "Выход — удаляем токен");
-        setToken(null);
-        updateAuthUI();
-    });
-
-    document
-        .getElementById("refreshBtn")
-        ?.addEventListener("click", loadVideos);
-    document
-        .getElementById("uploadForm")
-        ?.addEventListener("submit", handleUpload);
-
-    updateAuthUI();
-    loadVideos();
-
-    async function loadVideos() {
-        grid.innerHTML = '<div class="muted">Загрузка...</div>';
-        try {
-            const r = await apiFetch("videos", `${API}/videos`, {
-                headers: authHeaders(),
-            });
-            if (!r.ok) throw new Error("HTTP " + r.status);
-            const videos = await r.json();
-            logOk("videos", `получено ${videos.length} видео`);
-            renderVideos(videos);
-        } catch (e) {
-            grid.innerHTML = "";
-            empty.hidden = false;
-            empty.textContent = "Не удалось загрузить список видео";
-            logErr("videos", e.message);
-        }
-    }
-
-    function renderVideos(videos) {
-        grid.innerHTML = "";
-        empty.hidden = videos.length > 0;
-        for (const v of videos) {
-            const card = document.createElement("div");
-            card.className = "card";
-            card.innerHTML = `
-        <div class="card-thumb">▶</div>
-        <div class="card-body">
-          <div class="card-title">${escapeHtml(v.title || v.originalName)}</div>
-          <div class="card-meta">${fmtSize(v.sizeBytes)} · ${fmtDate(v.createdAt)}</div>
-        </div>`;
-            card.addEventListener("click", () => {
-                log("nav", `Открываем видео #${v.id}`);
-                location.href = `watch.html?id=${v.id}`;
-            });
-            grid.appendChild(card);
-        }
-    }
-}
-
-/* ===================== Чанковая загрузка ===================== */
-const CHUNK_SIZE = 5 * 1024 * 1024; // 5 МБ
+const CHUNK_SIZE = 5 * 1024 * 1024;
 const PARALLEL = 4;
-
-async function handleUpload(e) {
-    e.preventDefault();
-    const file = document.getElementById("file").files[0];
-    const title = document.getElementById("title").value.trim();
-    if (!file) return;
-
-    const progress = document.getElementById("progress");
-    const status = document.getElementById("uploadStatus");
-    progress.hidden = false;
-    progress.value = 0;
-    status.textContent = "Инициализация...";
-
-    const totalChunks = Math.ceil(file.size / CHUNK_SIZE);
-    log(
-        "upload",
-        `Старт загрузки: ${file.name}, ${fmtSize(file.size)}, чанков: ${totalChunks}`,
-    );
-
-    let uploadId;
-    try {
-        const initResp = await apiFetch("upload.init", `${API}/upload/init`, {
-            method: "POST",
-            headers: authHeaders({ "Content-Type": "application/json" }),
-            body: JSON.stringify({
-                originalName: file.name,
-                mimeType: file.type || "application/octet-stream",
-                totalSize: file.size,
-                chunkSize: CHUNK_SIZE,
-            }),
-        });
-        if (!initResp.ok) throw new Error("init " + initResp.status);
-        const data = await initResp.json();
-        uploadId = data.uploadId;
-        logOk(
-            "upload.init",
-            `uploadId=${uploadId}, totalChunks=${data.totalChunks}`,
-        );
-        status.textContent = `ID: ${uploadId.substring(0, 8)}…`;
-    } catch (err) {
-        logErr("upload.init", err.message);
-        status.textContent = "Ошибка инициализации: " + err.message;
-        return;
-    }
-
-    let uploaded = 0;
-    let next = 0;
-    let failed = false;
-
-    async function worker(workerId) {
-        while (!failed) {
-            const i = next++;
-            if (i >= totalChunks) return;
-
-            const start = i * CHUNK_SIZE;
-            const end = Math.min(start + CHUNK_SIZE, file.size);
-            const blob = file.slice(start, end);
-
-            let ok = false;
-            for (let attempt = 1; attempt <= 3 && !ok; attempt++) {
-                try {
-                    const fd = new FormData();
-                    fd.append("file", blob, "chunk");
-                    log(
-                        `chunk.${workerId}`,
-                        `#${i} (${fmtSize(blob.size)}) попытка ${attempt}`,
-                    );
-                    const r = await fetch(
-                        `${API}/upload/${uploadId}/chunk/${i}`,
-                        {
-                            method: "POST",
-                            headers: authHeaders(),
-                            body: fd,
-                        },
-                    );
-                    ok = r.ok;
-                    if (!ok)
-                        logErr(`chunk.${workerId}`, `#${i} HTTP ${r.status}`);
-                } catch (err) {
-                    logErr(`chunk.${workerId}`, `#${i} сеть: ${err.message}`);
-                }
-            }
-            if (!ok) {
-                failed = true;
-                throw new Error("chunk " + i);
-            }
-
-            uploaded++;
-            progress.value = Math.round((uploaded / totalChunks) * 100);
-            status.textContent = `${uploaded} / ${totalChunks} чанков`;
-            logOk(
-                `chunk.${workerId}`,
-                `#${i} готово (${uploaded}/${totalChunks})`,
-            );
-        }
-    }
-
-    try {
-        log("upload", `Запуск ${PARALLEL} воркеров`);
-        await Promise.all(
-            Array.from({ length: PARALLEL }, (_, k) => worker(k + 1)),
-        );
-
-        status.textContent = "Сборка файла...";
-        log("upload.complete", "Все чанки отправлены, вызываем complete");
-        const done = await apiFetch(
-            "upload.complete",
-            `${API}/upload/${uploadId}/complete`,
-            {
-                method: "POST",
-                headers: authHeaders({ "Content-Type": "application/json" }),
-                body: JSON.stringify({ title }),
-            },
-        );
-        if (!done.ok) throw new Error("complete " + done.status);
-        const result = await done.json();
-        logOk("upload.complete", "Видео создано", result);
-        status.textContent = "Готово!";
-        progress.hidden = true;
-        document.getElementById("uploadForm").reset();
-        setTimeout(() => location.reload(), 700);
-    } catch (err) {
-        logErr("upload", "Ошибка загрузки: " + err.message);
-        status.textContent = "Ошибка: " + err.message;
-    }
-}
-
-/* ===================== Страница просмотра ===================== */
-if (location.pathname.endsWith("/watch.html")) {
-    initWatchPage();
-}
-
-async function initWatchPage() {
-    const id = new URLSearchParams(location.search).get("id");
-    log("watch", `Страница просмотра, id=${id}`);
-
-    const title = document.getElementById("title");
-    const meta = document.getElementById("meta");
-    const player = document.getElementById("player");
-    const delBtn = document.getElementById("deleteBtn");
-
-    try {
-        const r = await apiFetch("video", `${API}/videos/${id}`, {
-            headers: authHeaders(),
-        });
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        const v = await r.json();
-        logOk("video", "метаданные получены", v);
-
-        title.textContent = v.title || v.originalName;
-        meta.textContent = `${fmtSize(v.sizeBytes)} · ${fmtDate(v.createdAt)}`;
-        player.src = v.streamUrl || `${API}/videos/${id}/stream`;
-
-        player.addEventListener("error", (e) =>
-            logErr("player", "ошибка воспроизведения", e),
-        );
-        player.addEventListener("loadedmetadata", () =>
-            logOk("player", "метаданные видео загружены"),
-        );
-
-        if (getToken()) {
-            delBtn.hidden = false;
-            delBtn.addEventListener("click", async () => {
-                if (!confirm("Удалить видео?")) return;
-                log("video.delete", `Удаляем #${id}`);
-                const d = await apiFetch(
-                    "video.delete",
-                    `${API}/videos/${id}`,
-                    {
-                        method: "DELETE",
-                        headers: authHeaders(),
-                    },
-                );
-                if (d.ok) {
-                    logOk("video.delete", "удалено");
-                    location.href = "index.html";
-                } else {
-                    logErr("video.delete", "не удалось", d.status);
-                    alert("Не удалось удалить (" + d.status + ")");
-                }
-            });
-        }
-    } catch (e) {
-        logErr("video", e.message);
-        title.textContent = "Видео не найдено";
-        meta.textContent = "Возможно, видео удалено";
-    }
-}
-
-/* ===================== Авторизация ===================== */
 let isRegister = false;
 
-function openAuthModal() {
-    document.getElementById("authModal").hidden = false;
-    log("auth", "Открыто окно авторизации");
+function log(step, ...args) { console.log(`%c[Gromedia:${step}]`, "color:#a8e85b;font-weight:bold", ...args); }
+function getToken() { return localStorage.getItem("token"); }
+function setToken(token) { token ? localStorage.setItem("token", token) : localStorage.removeItem("token"); }
+function authHeaders(extra = {}) { const token = getToken(); return { ...extra, ...(token ? { Authorization: `Bearer ${token}` } : {}) }; }
+function escapeHtml(value) { return String(value ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+function fmtSize(bytes) { if (!bytes) return "0 Б"; const units=["Б","КБ","МБ","ГБ"]; let n=bytes,i=0; while(n>=1024&&i<3){n/=1024;i++;} return `${n.toFixed(1)} ${units[i]}`; }
+function fmtDate(value) { if(!value) return ""; const date=new Date(value); return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("ru-RU",{day:"2-digit",month:"long",year:"numeric"}); }
+async function apiFetch(url, options = {}) { const response = await fetch(url, options); if(!response.ok){let detail="";try{detail=(await response.text()).slice(0,220);}catch{} throw new Error(`HTTP ${response.status}${detail ? ` — ${detail}` : ""}`);} return response; }
+
+if (document.getElementById("videoGrid")) initIndexPage();
+if (document.getElementById("player")) initWatchPage();
+
+function initIndexPage() {
+  const grid=document.getElementById("videoGrid"), empty=document.getElementById("empty"), uploadCard=document.getElementById("uploadCard");
+  const loginBtn=document.getElementById("loginBtn"), logoutBtn=document.getElementById("logoutBtn"), userLabel=document.getElementById("userLabel");
+  let allVideos=[];
+  function updateAuthUI(){const logged=!!getToken();loginBtn.hidden=logged;logoutBtn.hidden=!logged;userLabel.textContent=logged?"Вы вошли":"Гость";uploadCard.hidden=!logged;}
+  loginBtn.addEventListener("click",openAuthModal);
+  logoutBtn.addEventListener("click",()=>{setToken(null);updateAuthUI();});
+  document.getElementById("refreshBtn").addEventListener("click",loadVideos);
+  document.getElementById("uploadForm").addEventListener("submit",handleUpload);
+  document.getElementById("heroUploadBtn").addEventListener("click",()=>getToken()?uploadCard.scrollIntoView({behavior:"smooth"}):openAuthModal());
+  document.getElementById("emptyUploadBtn").addEventListener("click",()=>getToken()?uploadCard.scrollIntoView({behavior:"smooth"}):openAuthModal());
+  document.getElementById("focusSearch").addEventListener("click",()=>document.getElementById("searchInput").focus());
+  document.getElementById("searchInput").addEventListener("input",e=>renderVideos(filterVideos(e.target.value)));
+  const fileInput=document.getElementById("file");
+  fileInput.addEventListener("change",()=>{const file=fileInput.files[0];document.getElementById("fileName").textContent=file?file.name:"Выбери видео или перетащи сюда";document.getElementById("fileHint").textContent=file?`${fmtSize(file.size)} · ${file.type || "видеофайл"}`:"MP4 или WebM · до 200 МБ";});
+  updateAuthUI(); loadVideos();
+  function filterVideos(query){const q=query.trim().toLowerCase();return q?allVideos.filter(v=>(v.title||v.originalName||"").toLowerCase().includes(q)):allVideos;}
+  async function loadVideos(){grid.innerHTML='<div class="loading-card"><div class="spinner"></div><span>Загружаем библиотеку...</span></div>';empty.hidden=true;try{const r=await apiFetch(`${API}/videos`,{headers:authHeaders()});allVideos=await r.json();if(!Array.isArray(allVideos))throw new Error("Сервер вернул неожиданный формат списка");document.getElementById("videoCount").textContent=allVideos.length;renderVideos(filterVideos(document.getElementById("searchInput").value));log("videos",`Загружено: ${allVideos.length}`);}catch(error){grid.innerHTML="";empty.hidden=false;empty.querySelector("h3").textContent="Не удалось загрузить видео";empty.querySelector("p").textContent=error.message;}}
+  function renderVideos(videos){grid.innerHTML="";empty.hidden=videos.length>0;if(!videos.length){empty.querySelector("h3").textContent=allVideos.length?"Ничего не найдено":"Здесь пока тихо";empty.querySelector("p").textContent=allVideos.length?"Попробуй изменить поисковый запрос.":"Загруженные видео появятся здесь. Самое время добавить первое.";return;}videos.forEach((v,index)=>{const card=document.createElement("article");card.className="video-card";const title=v.title||v.originalName||`Видео ${v.id}`;card.innerHTML=`<div class="video-thumb"><div class="thumb-shape">▶</div><span class="video-duration">${String(index+1).padStart(2,"0")}</span></div><h3 title="${escapeHtml(title)}">${escapeHtml(title)}</h3><div class="video-meta">${fmtSize(v.sizeBytes)}${v.createdAt?` · ${fmtDate(v.createdAt)}`:""}</div>`;card.addEventListener("click",()=>location.href=`watch.html?id=${encodeURIComponent(v.id)}`);grid.appendChild(card);});}
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-    const modal = document.getElementById("authModal");
-    if (!modal) return;
-
-    const closeBtn = document.getElementById("closeModal");
-    const toggle = document.getElementById("toggleAuth");
-    const title = document.getElementById("authTitle");
-    const submit = document.getElementById("authSubmit");
-    const email = document.getElementById("authEmail");
-    const form = document.getElementById("authForm");
-
-    closeBtn?.addEventListener("click", () => (modal.hidden = true));
-
-    toggle?.addEventListener("click", (e) => {
-        e.preventDefault();
-        isRegister = !isRegister;
-        title.textContent = isRegister ? "Регистрация" : "Вход";
-        submit.textContent = isRegister ? "Зарегистрироваться" : "Войти";
-        email.hidden = !isRegister;
-        email.required = isRegister;
-        log("auth", isRegister ? "Режим регистрации" : "Режим входа");
-    });
-
-    form?.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const username = document.getElementById("authUsername").value.trim();
-        const password = document.getElementById("authPassword").value;
-
-        log(
-            "auth",
-            `${isRegister ? "Регистрация" : "Вход"} для username="${username}"`,
-        );
-
-        try {
-            if (isRegister) {
-                const emailVal = email.value.trim();
-                const r = await apiFetch(
-                    "auth.register",
-                    `${API}/auth/register`,
-                    {
-                        method: "POST",
-                        headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({
-                            username,
-                            email: emailVal,
-                            password,
-                        }),
-                    },
-                );
-                if (!r.ok) {
-                    const err = await r.text().catch(() => "");
-                    throw new Error(
-                        `register ${r.status} ${err.substring(0, 120)}`,
-                    );
-                }
-                logOk("auth.register", "пользователь создан");
-            }
-
-            const r = await apiFetch("auth.login", `${API}/auth/login`, {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ username, password }),
-            });
-            if (!r.ok) throw new Error("login " + r.status);
-            const data = await r.json();
-            setToken(data.token);
-            logOk(
-                "auth.login",
-                `токен получен, роль=${data.user?.role}, срок=${data.expiresInMs}мс`,
-            );
-            modal.hidden = true;
-            location.reload();
-        } catch (err) {
-            logErr("auth", err.message);
-            alert("Ошибка авторизации: " + err.message);
-        }
-    });
-});
-
-function escapeHtml(s) {
-    return (s ?? "").replace(
-        /[&<>"']/g,
-        (c) =>
-            ({
-                "&": "&amp;",
-                "<": "&lt;",
-                ">": "&gt;",
-                '"': "&quot;",
-                "'": "&#39;",
-            })[c],
-    );
+async function handleUpload(event){event.preventDefault();const file=document.getElementById("file").files[0];const title=document.getElementById("title").value.trim();const status=document.getElementById("uploadStatus"),progress=document.getElementById("uploadProgress"),bar=document.getElementById("progressBar"),percent=document.getElementById("progressText"),submit=document.getElementById("uploadSubmit");if(!file)return;if(!getToken()){openAuthModal();return;}if(!/^video\/(mp4|webm)$/i.test(file.type)&&!(/\.(mp4|webm)$/i.test(file.name))){alert("Поддерживаются только MP4 и WebM.");return;}if(file.size>200*1024*1024){alert("Максимальный размер файла — 200 МБ.");return;}
+  const totalChunks=Math.ceil(file.size/CHUNK_SIZE);progress.hidden=false;submit.disabled=true;submit.textContent="Загружаем...";let uploadId;
+  const update=(done,message)=>{const p=Math.round(done/totalChunks*100);bar.style.width=`${p}%`;percent.textContent=`${p}%`;status.textContent=message;};
+  try{status.textContent="Создаём сессию загрузки...";const init=await apiFetch(`${API}/upload/init`,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify({originalName:file.name,mimeType:file.type||"application/octet-stream",totalSize:file.size,chunkSize:CHUNK_SIZE})});const data=await init.json();uploadId=data.uploadId;if(!uploadId)throw new Error("Сервер не вернул uploadId");
+    let next=0,uploaded=0,failed=null;async function worker(){while(!failed){const index=next++;if(index>=totalChunks)return;const blob=file.slice(index*CHUNK_SIZE,Math.min((index+1)*CHUNK_SIZE,file.size));let success=false;for(let attempt=1;attempt<=3&&!success;attempt++){try{const form=new FormData();form.append("file",blob,"chunk");const response=await fetch(`${API}/upload/${encodeURIComponent(uploadId)}/chunk/${index}`,{method:"POST",headers:authHeaders(),body:form});if(!response.ok)throw new Error(`Чанк ${index}: HTTP ${response.status}`);success=true;}catch(error){if(attempt===3)failed=error;else await new Promise(resolve=>setTimeout(resolve,500*attempt));}}if(success){uploaded++;update(uploaded,`Отправлено ${uploaded} из ${totalChunks} частей`);}}}
+    await Promise.all(Array.from({length:Math.min(PARALLEL,totalChunks)},worker));if(failed)throw failed;status.textContent="Собираем видео на сервере...";const complete=await apiFetch(`${API}/upload/${encodeURIComponent(uploadId)}/complete`,{method:"POST",headers:authHeaders({"Content-Type":"application/json"}),body:JSON.stringify({title:title||file.name.replace(/\.[^.]+$/,"" )})});await complete.json().catch(()=>({}));update(totalChunks,"Видео успешно загружено!");log("upload","Загрузка завершена",uploadId);document.getElementById("uploadForm").reset();document.getElementById("fileName").textContent="Выбери видео или перетащи сюда";document.getElementById("fileHint").textContent="MP4 или WebM · до 200 МБ";setTimeout(()=>{progress.hidden=true;loadVideosAfterUpload();},900);
+  }catch(error){status.textContent=`Ошибка: ${error.message}`;status.style.color="#ff9292";log("upload error",error);}finally{submit.disabled=false;submit.innerHTML='Начать загрузку <span>↗</span>';}
+  async function loadVideosAfterUpload(){const refresh=document.getElementById("refreshBtn");refresh.click();}
 }
+
+function openAuthModal(){const modal=document.getElementById("authModal");if(!modal)return;modal.hidden=false;document.getElementById("authError").hidden=true;document.getElementById("authUsername").focus();}
+document.addEventListener("DOMContentLoaded",()=>{const modal=document.getElementById("authModal");if(!modal)return;const close=()=>modal.hidden=true;document.getElementById("closeModal").addEventListener("click",close);modal.addEventListener("click",e=>{if(e.target===modal)close();});document.addEventListener("keydown",e=>{if(e.key==="Escape"&&!modal.hidden)close();});document.getElementById("toggleAuth").addEventListener("click",()=>{isRegister=!isRegister;document.getElementById("authTitle").textContent=isRegister?"Создай аккаунт":"С возвращением";document.getElementById("authSubmit").innerHTML=isRegister?'Зарегистрироваться <span>↗</span>':'Войти <span>↗</span>';document.getElementById("authEmailWrap").hidden=!isRegister;document.getElementById("authEmail").required=isRegister;document.getElementById("authSwitchText").textContent=isRegister?"Уже есть аккаунт?":"Впервые здесь?";document.getElementById("toggleAuth").textContent=isRegister?"Войти":"Создать аккаунт";document.getElementById("authError").hidden=true;});document.getElementById("authForm").addEventListener("submit",async e=>{e.preventDefault();const username=document.getElementById("authUsername").value.trim(),password=document.getElementById("authPassword").value,email=document.getElementById("authEmail").value.trim(),error=document.getElementById("authError"),submit=document.getElementById("authSubmit");error.hidden=true;submit.disabled=true;try{if(isRegister){await apiFetch(`${API}/auth/register`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,email,password})});}const response=await apiFetch(`${API}/auth/login`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({username,password})});const data=await response.json();if(!data.token)throw new Error("Сервер не вернул JWT-токен");setToken(data.token);location.reload();}catch(err){error.textContent=err.message;error.hidden=false;}finally{submit.disabled=false;}});});
+
+async function initWatchPage(){const id=new URLSearchParams(location.search).get("id"),title=document.getElementById("title"),meta=document.getElementById("meta"),player=document.getElementById("player"),deleteBtn=document.getElementById("deleteBtn");if(!id){title.textContent="Видео не указано";meta.textContent="В адресе страницы отсутствует ID видео.";return;}try{const response=await apiFetch(`${API}/videos/${encodeURIComponent(id)}`,{headers:authHeaders()});const video=await response.json();title.textContent=video.title||video.originalName||`Видео ${id}`;meta.textContent=[fmtSize(video.sizeBytes),fmtDate(video.createdAt)].filter(Boolean).join(" · ");player.src=video.streamUrl||`${API}/videos/${encodeURIComponent(id)}/stream`;player.addEventListener("error",()=>{meta.textContent="Не удалось воспроизвести видео. Проверь формат файла и доступность stream API.";});if(getToken()){deleteBtn.hidden=false;deleteBtn.addEventListener("click",async()=>{if(!confirm("Удалить это видео? Это действие нельзя отменить."))return;deleteBtn.disabled=true;try{await apiFetch(`${API}/videos/${encodeURIComponent(id)}`,{method:"DELETE",headers:authHeaders()});location.href="index.html";}catch(error){alert(`Не удалось удалить видео: ${error.message}`);deleteBtn.disabled=false;}});}}catch(error){title.textContent="Видео не найдено";meta.textContent=error.message;}}

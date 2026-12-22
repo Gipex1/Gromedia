@@ -36,13 +36,13 @@ public class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         // публичные эндпоинты
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/api/auth/**").hasAnyRole("USER", "ADMIN")
+                        .requestMatchers("/api/auth/**").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/videos/**").permitAll()
                         // статика
                         .requestMatchers("/", "/index.html", "/watch.html",
                                 "/style.css", "/app.js", "/favicon.ico").permitAll()
                         // загрузка и удаление — только USER / ADMIN
-                        .requestMatchers("/api/upload/**").permitAll()
+                        .requestMatchers("/api/upload/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers(HttpMethod.DELETE, "/api/videos/**").hasAnyRole("USER", "ADMIN")
                         .anyRequest().authenticated())
                 .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)

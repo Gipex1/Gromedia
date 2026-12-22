@@ -36,7 +36,7 @@ public class SecurityConfig {
                 .authorizeHttpRequests(a -> a
                         // публичные эндпоинты
                         .requestMatchers("/error").permitAll()
-                        .requestMatchers("/api/auth/**").permitAll()
+                        .requestMatchers("/api/auth/**").hasAnyRole("USER", "ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/videos/**").permitAll()
                         // статика
                         .requestMatchers("/", "/index.html", "/watch.html",
